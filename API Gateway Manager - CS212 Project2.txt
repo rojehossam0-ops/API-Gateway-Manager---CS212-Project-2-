@@ -1,0 +1,932 @@
+#include <iostream>
+#include <string>
+#include <limits>
+using namespace std;
+
+
+struct ApiRequest {
+    int requestId;
+    string clientIp;
+    string endpointPath;
+    string method;
+    int priority;
+    string status;        
+    string failureReason;
+
+    ApiRequest() {
+        requestId = 0;
+        clientIp = "";
+        endpointPath = "";
+        method = "GET";
+        priority = 3;
+        status = "QUEUED";
+        failureReason = "";
+    }
+
+    ApiRequest(int id, string ip, string path, string m, int prio = 3) {
+        requestId = id;
+        clientIp = ip;
+        endpointPath = path;
+        method = m;
+        priority = prio;
+        status = "QUEUED";
+        failureReason = "";
+    }
+};
+
+struct ServiceEndpoint {
+    int endpointId;
+    string path;
+    string targetService;
+    int rateLimit;
+    bool isActive;
+
+    ServiceEndpoint() {
+        endpointId = 0;
+        path = "";
+        targetService = "";
+        rateLimit = 100;
+        isActive = true;
+    }
+
+    ServiceEndpoint(int id, string p, string service, int limit, bool active = true) {
+        endpointId = id;
+        path = p;
+        targetService = service;
+        rateLimit = limit;
+        isActive = active;
+    }
+};
+
+
+
+struct ListNode {
+    ServiceEndpoint ep;
+    ListNode* next;
+
+    ListNode(ServiceEndpoint e) : ep(e), next(nullptr) {}
+};
+
+class EndpointList {
+private:
+    ListNode* head;
+    int count;
+
+public:
+    EndpointList() : head(nullptr), count(0) {}
+
+    ~EndpointList() {
+        clear();
+    }
+
+    bool isEmpty() const {
+        return head == nullptr;
+    }
+
+    int size() const {
+        return count;
+    }
+
+    bool insertFront(ServiceEndpoint item) {
+        if (findById(item.endpointId) != nullptr || findByPath(item.path) != nullptr) {
+            return false;
+        }
+        ListNode* node = new ListNode(item);
+        node->next = head;
+        head = node;
+        count++;
+        return true;
+    }
+
+    bool insertBack(ServiceEndpoint item) {
+        if (findById(item.endpointId) != nullptr || findByPath(item.path) != nullptr) {
+            return false;
+        }
+        ListNode* node = new ListNode(item);
+        if (head == nullptr) {
+            head = node;
+        }
+        else {
+            ListNode* curr = head;
+            while (curr->next != nullptr) {
+                curr = curr->next;
+            }
+            curr->next = node;
+        }
+        count++;
+        return true;
+    }
+
+    bool deleteById(int id) {
+        ListNode* curr = head;
+        ListNode* prev = nullptr;
+
+        while (curr != nullptr) {
+            if (curr->ep.endpointId == id) {
+                if (prev == nullptr) {
+                    head = curr->next;
+                }
+                else {
+                    prev->next = curr->next;
+                }
+                delete curr;
+                count--;
+                return true;
+            }
+            prev = curr;
+            curr = curr->next;
+        }
+        return false;
+    }
+
+    ServiceEndpoint* findById(int id) {
+        ListNode* curr = head;
+        while (curr != nullptr) {
+            if (curr->ep.endpointId == id) return &(curr->ep);
+            curr = curr->next;
+        }
+        return nullptr;
+    }
+
+    ServiceEndpoint* findByPath(string path) {
+        ListNode* curr = head;
+        while (curr != nullptr) {
+            if (curr->ep.path == path) return &(curr->ep);
+            curr = curr->next;
+        }
+        return nullptr;
+    }
+
+    bool setActive(int id, bool active) {
+        ServiceEndpoint* ep = findById(id);
+        if (ep == nullptr) return false;
+        ep->isActive = active;
+        return true;
+    }
+
+    void clear() {
+        while (head != nullptr) {
+            ListNode* temp = head;
+            head = head->next;
+            delete temp;
+        }
+        count = 0;
+    }
+
+    void display() const {
+        if (isEmpty()) {
+            cout << "No endpoints available.\n";
+            return;
+        }
+        cout << "\n--- Endpoints ---\n";
+        ListNode* curr = head;
+        while (curr != nullptr) {
+            cout << "ID: " << curr->ep.endpointId
+                << " | Path: " << curr->ep.path
+                << " | Service: " << curr->ep.targetService
+                << " | Limit: " << curr->ep.rateLimit
+                << " | " << (curr->ep.isActive ? "ACTIVE" : "DISABLED") << "\n";
+            curr = curr->next;
+        }
+    }
+};
+
+
+
+struct QueueNode {
+    ApiRequest req;
+    QueueNode* next;
+
+    QueueNode(ApiRequest r) : req(r), next(nullptr) {}
+};
+
+class RequestQueue {
+private:
+    QueueNode* front;
+    QueueNode* rear;
+    int count;
+
+public:
+    RequestQueue() : front(nullptr), rear(nullptr), count(0) {}
+
+    ~RequestQueue() {
+        clear();
+    }
+
+    bool isEmpty() const {
+        return front == nullptr;
+    }
+
+    int size() const {
+        return count;
+    }
+
+    void enqueue(ApiRequest r) {
+        QueueNode* node = new QueueNode(r);
+        if (rear == nullptr) {
+            front = rear = node;
+        }
+        else {
+            rear->next = node;
+            rear = node;
+        }
+        count++;
+    }
+
+    bool dequeue(ApiRequest& out) {
+        if (isEmpty()) return false;
+        QueueNode* temp = front;
+        out = front->req;
+        front = front->next;
+        if (front == nullptr) rear = nullptr;
+        delete temp;
+        count--;
+        return true;
+    }
+
+    bool removeById(int id) {
+        QueueNode* curr = front;
+        QueueNode* prev = nullptr;
+
+        while (curr != nullptr) {
+            if (curr->req.requestId == id) {
+                if (prev == nullptr) {
+                    front = curr->next;
+                    if (front == nullptr) rear = nullptr;
+                }
+                else {
+                    prev->next = curr->next;
+                    if (curr == rear) rear = prev;
+                }
+                delete curr;
+                count--;
+                return true;
+            }
+            prev = curr;
+            curr = curr->next;
+        }
+        return false;
+    }
+
+    void clear() {
+        while (front != nullptr) {
+            QueueNode* temp = front;
+            front = front->next;
+            delete temp;
+        }
+        rear = nullptr;
+        count = 0;
+    }
+
+    void display() const {
+        if (isEmpty()) {
+            cout << "Queue is empty.\n";
+            return;
+        }
+        cout << "\n--- Request Queue (FIFO) ---\n";
+        QueueNode* curr = front;
+        while (curr != nullptr) {
+            cout << "ID: " << curr->req.requestId
+                << " | IP: " << curr->req.clientIp
+                << " | " << curr->req.method << " " << curr->req.endpointPath
+                << " | Status: " << curr->req.status << "\n";
+            curr = curr->next;
+        }
+    }
+};
+
+
+struct StackNode {
+    ApiRequest req;
+    StackNode* next;
+
+    StackNode(ApiRequest r) : req(r), next(nullptr) {}
+};
+
+class FailedStack {
+private:
+    StackNode* top;
+    int count;
+
+public:
+    FailedStack() : top(nullptr), count(0) {}
+
+    ~FailedStack() {
+        clear();
+    }
+
+    bool isEmpty() const {
+        return top == nullptr;
+    }
+
+    int size() const {
+        return count;
+    }
+
+    void push(ApiRequest r) {
+        StackNode* node = new StackNode(r);
+        node->next = top;
+        top = node;
+        count++;
+    }
+
+    bool pop(ApiRequest& out) {
+        if (isEmpty()) return false;
+        StackNode* temp = top;
+        out = top->req;
+        top = top->next;
+        delete temp;
+        count--;
+        return true;
+    }
+
+    bool peek(ApiRequest& out) const {
+        if (isEmpty()) return false;
+        out = top->req;
+        return true;
+    }
+
+    void clear() {
+        while (top != nullptr) {
+            StackNode* temp = top;
+            top = top->next;
+            delete temp;
+        }
+        count = 0;
+    }
+
+    void display() const {
+        if (isEmpty()) {
+            cout << "No failed requests.\n";
+            return;
+        }
+        cout << "\n--- Failed Requests (Top to Bottom) ---\n";
+        StackNode* curr = top;
+        while (curr != nullptr) {
+            cout << "ID: " << curr->req.requestId
+                << " | Path: " << curr->req.endpointPath
+                << " | Reason: " << curr->req.failureReason << "\n";
+            curr = curr->next;
+        }
+    }
+};
+
+
+struct TreeNode {
+    ApiRequest req;
+    TreeNode* left;
+    TreeNode* right;
+
+    TreeNode(ApiRequest r) : req(r), left(nullptr), right(nullptr) {}
+};
+
+class RequestBST {
+private:
+    TreeNode* root;
+    int count;
+
+    TreeNode* insertRec(TreeNode* node, ApiRequest r, bool& inserted) {
+        if (node == nullptr) {
+            inserted = true;
+            count++;
+            return new TreeNode(r);
+        }
+        if (r.requestId < node->req.requestId) {
+            node->left = insertRec(node->left, r, inserted);
+        }
+        else if (r.requestId > node->req.requestId) {
+            node->right = insertRec(node->right, r, inserted);
+        }
+        else {
+            inserted = false;
+        }
+        return node;
+    }
+
+    TreeNode* searchRec(TreeNode* node, int id) const {
+        if (node == nullptr || node->req.requestId == id) return node;
+        if (id < node->req.requestId) return searchRec(node->left, id);
+        return searchRec(node->right, id);
+    }
+
+    TreeNode* minNode(TreeNode* node) const {
+        while (node != nullptr && node->left != nullptr) {
+            node = node->left;
+        }
+        return node;
+    }
+
+    TreeNode* removeRec(TreeNode* node, int id, bool& removed) {
+        if (node == nullptr) return nullptr;
+
+        if (id < node->req.requestId) {
+            node->left = removeRec(node->left, id, removed);
+        }
+        else if (id > node->req.requestId) {
+            node->right = removeRec(node->right, id, removed);
+        }
+        else {
+            removed = true;
+            count--;
+
+            if (node->left == nullptr && node->right == nullptr) {
+                delete node;
+                return nullptr;
+            }
+            if (node->left == nullptr) {
+                TreeNode* temp = node->right;
+                delete node;
+                return temp;
+            }
+            if (node->right == nullptr) {
+                TreeNode* temp = node->left;
+                delete node;
+                return temp;
+            }
+
+            TreeNode* succ = minNode(node->right);
+            node->req = succ->req;
+            bool dummy = false;
+            count++;
+            node->right = removeRec(node->right, succ->req.requestId, dummy);
+        }
+        return node;
+    }
+
+    void inorderRec(TreeNode* node) const {
+        if (node == nullptr) return;
+        inorderRec(node->left);
+        cout << "ID: " << node->req.requestId
+            << " | " << node->req.method << " " << node->req.endpointPath
+            << " | Prio: " << node->req.priority
+            << " | Status: " << node->req.status << "\n";
+        inorderRec(node->right);
+    }
+
+    void preorderRec(TreeNode* node) const {
+        if (node == nullptr) return;
+        cout << node->req.requestId << " ";
+        preorderRec(node->left);
+        preorderRec(node->right);
+    }
+
+    void postorderRec(TreeNode* node) const {
+        if (node == nullptr) return;
+        postorderRec(node->left);
+        postorderRec(node->right);
+        cout << node->req.requestId << " ";
+    }
+
+    void toArrayRec(TreeNode* node, ApiRequest* arr, int& i) const {
+        if (node == nullptr) return;
+        toArrayRec(node->left, arr, i);
+        arr[i++] = node->req;
+        toArrayRec(node->right, arr, i);
+    }
+
+    void clearRec(TreeNode* node) {
+        if (node == nullptr) return;
+        clearRec(node->left);
+        clearRec(node->right);
+        delete node;
+    }
+
+public:
+    RequestBST() : root(nullptr), count(0) {}
+
+    ~RequestBST() {
+        clear();
+    }
+
+    bool isEmpty() const {
+        return root == nullptr;
+    }
+
+    int size() const {
+        return count;
+    }
+
+    bool insert(ApiRequest r) {
+        bool ok = false;
+        root = insertRec(root, r, ok);
+        return ok;
+    }
+
+    ApiRequest* search(int id) {
+        TreeNode* res = searchRec(root, id);
+        return (res == nullptr) ? nullptr : &(res->req);
+    }
+
+    const ApiRequest* search(int id) const {
+        TreeNode* res = searchRec(root, id);
+        return (res == nullptr) ? nullptr : &(res->req);
+    }
+
+    bool updateStatus(int id, string st, string reason = "") {
+        ApiRequest* req = search(id);
+        if (req == nullptr) return false;
+        req->status = st;
+        req->failureReason = reason;
+        return true;
+    }
+
+    bool remove(int id) {
+        bool ok = false;
+        root = removeRec(root, id, ok);
+        return ok;
+    }
+
+    void inorder() const {
+        if (isEmpty()) {
+            cout << "BST is empty.\n";
+            return;
+        }
+        cout << "\n--- Inorder (by Request ID) ---\n";
+        inorderRec(root);
+    }
+
+    void preorder() const {
+        if (isEmpty()) return;
+        cout << "Preorder: ";
+        preorderRec(root);
+        cout << "\n";
+    }
+
+    void postorder() const {
+        if (isEmpty()) return;
+        cout << "Postorder: ";
+        postorderRec(root);
+        cout << "\n";
+    }
+
+    int toArray(ApiRequest* arr) const {
+        int i = 0;
+        toArrayRec(root, arr, i);
+        return i;
+    }
+
+    void clear() {
+        clearRec(root);
+        root = nullptr;
+        count = 0;
+    }
+};
+
+
+class GatewayManager {
+private:
+    EndpointList endpoints;
+    RequestQueue queue;
+    FailedStack failedStack;
+    RequestBST bst;
+
+    void merge(ApiRequest* arr, int l, int m, int r) const {
+        int n1 = m - l + 1;
+        int n2 = r - m;
+
+        ApiRequest* leftArr = new ApiRequest[n1];
+        ApiRequest* rightArr = new ApiRequest[n2];
+
+        for (int i = 0; i < n1; i++) leftArr[i] = arr[l + i];
+        for (int j = 0; j < n2; j++) rightArr[j] = arr[m + 1 + j];
+
+        int i = 0, j = 0, k = l;
+        while (i < n1 && j < n2) {
+            if (leftArr[i].priority <= rightArr[j].priority) {
+                arr[k++] = leftArr[i++];
+            }
+            else {
+                arr[k++] = rightArr[j++];
+            }
+        }
+        while (i < n1) arr[k++] = leftArr[i++];
+        while (j < n2) arr[k++] = rightArr[j++];
+
+        delete[] leftArr;
+        delete[] rightArr;
+    }
+
+    void mergeSort(ApiRequest* arr, int l, int r) const {
+        if (l >= r) return;
+        int m = l + (r - l) / 2;
+        mergeSort(arr, l, m);
+        mergeSort(arr, m + 1, r);
+        merge(arr, l, m, r);
+    }
+
+public:
+    void addEndpoint(ServiceEndpoint ep, bool front = false) {
+        bool ok = front ? endpoints.insertFront(ep) : endpoints.insertBack(ep);
+        if (ok) cout << "Endpoint added.\n";
+        else cout << "Duplicate endpoint ID or path.\n";
+    }
+
+    void deleteEndpoint(int id) {
+        if (endpoints.deleteById(id)) cout << "Endpoint deleted.\n";
+        else cout << "Endpoint not found.\n";
+    }
+
+    void toggleEndpoint(int id, bool active) {
+        if (endpoints.setActive(id, active)) cout << "Endpoint updated.\n";
+        else cout << "Endpoint not found.\n";
+    }
+
+    void showEndpoints() const {
+        endpoints.display();
+    }
+
+    void submitRequest(ApiRequest req) {
+        if (bst.search(req.requestId) != nullptr) {
+            cout << "Request ID already exists.\n";
+            return;
+        }
+        req.status = "QUEUED";
+        queue.enqueue(req);
+        bst.insert(req);
+        cout << "Request " << req.requestId << " queued.\n";
+    }
+
+    void processNext() {
+        ApiRequest req;
+        if (!queue.dequeue(req)) {
+            cout << "Queue is empty.\n";
+            return;
+        }
+
+        ServiceEndpoint* ep = endpoints.findByPath(req.endpointPath);
+        if (ep == nullptr) {
+            req.status = "FAILED";
+            req.failureReason = "404 Not Found";
+            failedStack.push(req);
+            bst.updateStatus(req.requestId, "FAILED", req.failureReason);
+            cout << "Req " << req.requestId << " failed (404 Not Found).\n";
+        }
+        else if (!ep->isActive) {
+            req.status = "FAILED";
+            req.failureReason = "503 Disabled";
+            failedStack.push(req);
+            bst.updateStatus(req.requestId, "FAILED", req.failureReason);
+            cout << "Req " << req.requestId << " failed (503 Disabled).\n";
+        }
+        else {
+            req.status = "PROCESSED";
+            req.failureReason = "";
+            bst.updateStatus(req.requestId, "PROCESSED");
+            cout << "Req " << req.requestId << " processed by " << ep->targetService << ".\n";
+        }
+    }
+
+    void processAll() {
+        if (queue.isEmpty()) {
+            cout << "No queued requests.\n";
+            return;
+        }
+        while (!queue.isEmpty()) {
+            processNext();
+        }
+    }
+
+    void cancelRequest(int id) {
+        ApiRequest* req = bst.search(id);
+        if (req == nullptr) {
+            cout << "Request not found.\n";
+            return;
+        }
+        if (req->status != "QUEUED") {
+            cout << "Can only cancel QUEUED requests.\n";
+            return;
+        }
+        queue.removeById(id);
+        bst.remove(id);
+        cout << "Request " << id << " cancelled.\n";
+    }
+
+    void searchRequest(int id) const {
+        const ApiRequest* req = bst.search(id);
+        if (req == nullptr) {
+            cout << "Request not found.\n";
+            return;
+        }
+        cout << "\n--- Request Details ---\n"
+            << "ID: " << req->requestId << "\n"
+            << "IP: " << req->clientIp << "\n"
+            << "Request: " << req->method << " " << req->endpointPath << "\n"
+            << "Priority: " << req->priority << "\n"
+            << "Status: " << req->status << "\n";
+        if (!req->failureReason.empty()) {
+            cout << "Reason: " << req->failureReason << "\n";
+        }
+    }
+
+    void showSortedByPriority() const {
+        int n = bst.size();
+        if (n == 0) {
+            cout << "No requests to sort.\n";
+            return;
+        }
+
+        ApiRequest* arr = new ApiRequest[n];
+        bst.toArray(arr);
+        mergeSort(arr, 0, n - 1);
+
+        cout << "\n--- Sorted by Priority ---\n";
+        for (int i = 0; i < n; i++) {
+            cout << "Prio " << arr[i].priority
+                << " | ID: " << arr[i].requestId
+                << " | " << arr[i].method << " " << arr[i].endpointPath
+                << " | " << arr[i].status << "\n";
+        }
+
+        delete[] arr;
+    }
+
+    void showTraversals() const {
+        bst.inorder();
+        bst.preorder();
+        bst.postorder();
+    }
+
+    void peekFailed() const {
+        ApiRequest topReq;
+        if (!failedStack.peek(topReq)) {
+            cout << "Failed stack is empty.\n";
+            return;
+        }
+        cout << "Top failed -> ID: " << topReq.requestId
+            << " | Path: " << topReq.endpointPath
+            << " | Reason: " << topReq.failureReason << "\n";
+    }
+
+    void retryFailed() {
+        ApiRequest req;
+        if (!failedStack.pop(req)) {
+            cout << "No failed requests to retry.\n";
+            return;
+        }
+        req.status = "QUEUED";
+        req.failureReason = "";
+        queue.enqueue(req);
+        bst.updateStatus(req.requestId, "QUEUED", "");
+        cout << "Request " << req.requestId << " re-queued.\n";
+    }
+
+    void showFailed() const {
+        failedStack.display();
+    }
+
+    void clearFailed() {
+        failedStack.clear();
+        cout << "Failed requests cleared.\n";
+    }
+
+    void showQueue() const {
+        queue.display();
+    }
+
+    void loadSampleData() {
+        addEndpoint(ServiceEndpoint(1, "/api/auth", "AuthService", 200, true), false);
+        addEndpoint(ServiceEndpoint(2, "/api/users", "UserService", 150, true), false);
+        addEndpoint(ServiceEndpoint(3, "/api/payments", "PaymentService", 50, false), false);
+
+        submitRequest(ApiRequest(105, "192.168.1.2", "/api/users", "GET", 2));
+        submitRequest(ApiRequest(101, "192.168.1.5", "/api/payments", "POST", 1));
+        submitRequest(ApiRequest(108, "10.0.0.3", "/api/missing", "GET", 4));
+        submitRequest(ApiRequest(103, "172.16.1.1", "/api/auth", "POST", 1));
+    }
+};
+
+
+int readInt(string prompt) {
+    int val;
+    while (true) {
+        cout << prompt;
+        if (cin >> val) {
+            cin.ignore(numeric_limits<streamsize>::max(), '\n');
+            return val;
+        }
+        cout << "Enter a valid number.\n";
+        cin.clear();
+        cin.ignore(numeric_limits<streamsize>::max(), '\n');
+    }
+}
+
+string readLine(string prompt) {
+    string line;
+    while (true) {
+        cout << prompt;
+        getline(cin, line);
+        if (!line.empty()) return line;
+        cout << "Input cannot be empty.\n";
+    }
+}
+
+void printMenu() {
+    cout << "\n--- API Gateway Menu ---\n";
+    cout << "1. Add Endpoint\n";
+    cout << "2. Delete Endpoint\n";
+    cout << "3. Enable / Disable Endpoint\n";
+    cout << "4. Show Endpoints\n";
+    cout << "5. Submit Request\n";
+    cout << "6. Process Next Request\n";
+    cout << "7. Process All Requests\n";
+    cout << "8. Cancel Queued Request\n";
+    cout << "9. Show Queue\n";
+    cout << "10. Search Request by ID\n";
+    cout << "11. Show BST Traversals\n";
+    cout << "12. Sort Requests by Priority\n";
+    cout << "13. Peek Last Failed Request\n";
+    cout << "14. Retry Last Failed Request\n";
+    cout << "15. Show Failed Requests\n";
+    cout << "16. Clear Failed Requests\n";
+    cout << "17. Load Sample Data\n";
+    cout << "0. Exit\n";
+}
+
+int main() {
+    GatewayManager gw;
+
+    while (true) {
+        printMenu();
+        int choice = readInt("Choice: ");
+
+        if (choice == 0) {
+            cout << "Bye.\n";
+            break;
+        }
+
+        switch (choice) {
+        case 1: {
+            int id = readInt("Endpoint ID: ");
+            string path = readLine("Path: ");
+            string service = readLine("Target Service: ");
+            int limit = readInt("Rate Limit: ");
+            int pos = readInt("Insert (1 = Front, 2 = Back): ");
+            gw.addEndpoint(ServiceEndpoint(id, path, service, limit, true), pos == 1);
+            break;
+        }
+        case 2:
+            gw.deleteEndpoint(readInt("Endpoint ID: "));
+            break;
+        case 3: {
+            int id = readInt("Endpoint ID: ");
+            int st = readInt("1 = Active, 0 = Disabled: ");
+            gw.toggleEndpoint(id, st == 1);
+            break;
+        }
+        case 4:
+            gw.showEndpoints();
+            break;
+        case 5: {
+            int id = readInt("Request ID: ");
+            string ip = readLine("Client IP: ");
+            string path = readLine("Endpoint Path: ");
+            string method = readLine("Method: ");
+            int prio = readInt("Priority (1-5): ");
+            if (prio < 1 || prio > 5) prio = 3;
+            gw.submitRequest(ApiRequest(id, ip, path, method, prio));
+            break;
+        }
+        case 6:
+            gw.processNext();
+            break;
+        case 7:
+            gw.processAll();
+            break;
+        case 8:
+            gw.cancelRequest(readInt("Request ID: "));
+            break;
+        case 9:
+            gw.showQueue();
+            break;
+        case 10:
+            gw.searchRequest(readInt("Request ID: "));
+            break;
+        case 11:
+            gw.showTraversals();
+            break;
+        case 12:
+            gw.showSortedByPriority();
+            break;
+        case 13:
+            gw.peekFailed();
+            break;
+        case 14:
+            gw.retryFailed();
+            break;
+        case 15:
+            gw.showFailed();
+            break;
+        case 16:
+            gw.clearFailed();
+            break;
+        case 17:
+            gw.loadSampleData();
+            break;
+        default:
+            cout << "Invalid choice.\n";
+            break;
+        }
+    }
+
+    return 0;
+}
